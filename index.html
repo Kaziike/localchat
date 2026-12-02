@@ -34,7 +34,7 @@
         }
     </style>
 
-    <link rel="stylesheet" type="text/css" href="/css/style.css?v=2.4.0">
+    <link rel="stylesheet" type="text/css" href="/css/style.css?v=2.5.0">
     <script src="https://unpkg.com/@phosphor-icons/web"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
 </head>
@@ -148,14 +148,27 @@
             <!-- Transfer Progress Indicator -->
             <div class="transfer-progress-card" id="transfer-progress-card" style="display: none;">
                 <div class="transfer-info">
-                    <i class="ph-fill ph-arrows-clockwise transfer-icon rotating" aria-hidden="true"></i>
+                    <i class="ph-fill ph-arrows-clockwise transfer-icon rotating" id="transfer-icon" aria-hidden="true"></i>
                     <div class="transfer-details">
                         <span class="transfer-filename" id="transfer-filename">Đang truyền file...</span>
+                        <span class="transfer-queue-badge" id="transfer-queue-badge" style="display: none;"></span>
                         <span class="transfer-stats" id="transfer-stats">0%</span>
                     </div>
+                    <button type="button" class="icon-btn transfer-cancel-btn" id="cancel-transfer-btn" title="Hủy truyền tải" aria-label="Hủy truyền tải">
+                        <i class="ph ph-x" aria-hidden="true"></i>
+                    </button>
                 </div>
                 <div class="progress-bar-container">
                     <div class="progress-bar-fill" id="progress-bar-fill" style="width: 0%;"></div>
+                </div>
+            </div>
+
+            <!-- Drag & Drop Overlay -->
+            <div class="drop-zone-overlay" id="drop-zone-overlay" aria-hidden="true">
+                <div class="drop-zone-box">
+                    <i class="ph-fill ph-files" aria-hidden="true"></i>
+                    <strong>Thả nhiều tập tin hoặc thư mục vào đây</strong>
+                    <span>Thư mục sẽ được tự động nén thành .zip trước khi gửi</span>
                 </div>
             </div>
 
@@ -165,17 +178,47 @@
             </div>
 
             <footer class="chat-input-area">
+                <!-- Live Markdown Preview -->
+                <div class="md-preview-panel" id="md-preview-panel" style="display: none;">
+                    <div class="md-preview-header">
+                        <span><i class="ph-fill ph-markdown-logo" aria-hidden="true"></i> Xem trước định dạng (.md)</span>
+                        <button type="button" class="icon-btn md-preview-close-btn" id="close-md-preview-btn" title="Đóng xem trước" aria-label="Đóng xem trước">
+                            <i class="ph ph-x" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                    <div class="md-preview-body md-content" id="md-preview-body"></div>
+                </div>
+
                 <div class="input-toolbar">
-                    <button class="icon-btn" id="attach-btn" title="Gửi tập tin hoặc hình ảnh" aria-label="Gửi tập tin hoặc hình ảnh"><i class="ph ph-paperclip" aria-hidden="true"></i></button>
-                    <span class="toolbar-hint">Kéo thả file hoặc dán ảnh (Ctrl+V) vào đây</span>
+                    <button type="button" class="icon-btn" id="attach-btn" title="Gửi một hoặc nhiều tập tin" aria-label="Gửi một hoặc nhiều tập tin"><i class="ph ph-paperclip" aria-hidden="true"></i></button>
+                    <button type="button" class="icon-btn" id="attach-folder-btn" title="Gửi thư mục (tự động nén .zip)" aria-label="Gửi thư mục và tự động nén thành zip"><i class="ph ph-folder-simple-plus" aria-hidden="true"></i></button>
+                    <span class="toolbar-divider" aria-hidden="true"></span>
+                    <div class="format-toolbar" role="toolbar" aria-label="Công cụ định dạng văn bản">
+                        <button type="button" class="icon-btn format-btn" data-md-action="bold" title="Chữ in đậm (Ctrl+B)" aria-label="Chữ in đậm"><i class="ph ph-text-b" aria-hidden="true"></i></button>
+                        <button type="button" class="icon-btn format-btn" data-md-action="italic" title="Chữ in nghiêng (Ctrl+I)" aria-label="Chữ in nghiêng"><i class="ph ph-text-italic" aria-hidden="true"></i></button>
+                        <button type="button" class="icon-btn format-btn" data-md-action="strike" title="Gạch ngang (Ctrl+Shift+X)" aria-label="Gạch ngang"><i class="ph ph-text-strikethrough" aria-hidden="true"></i></button>
+                        <button type="button" class="icon-btn format-btn" data-md-action="code" title="Mã nội tuyến (Ctrl+E)" aria-label="Mã nội tuyến"><i class="ph ph-code" aria-hidden="true"></i></button>
+                        <button type="button" class="icon-btn format-btn" data-md-action="codeblock" title="Khối mã (Code block)" aria-label="Khối mã"><i class="ph ph-code-block" aria-hidden="true"></i></button>
+                        <button type="button" class="icon-btn format-btn" data-md-action="heading" title="Tiêu đề (.md)" aria-label="Tiêu đề"><i class="ph ph-text-h" aria-hidden="true"></i></button>
+                        <button type="button" class="icon-btn format-btn" data-md-action="ul" title="Danh sách gạch đầu dòng" aria-label="Danh sách"><i class="ph ph-list-bullets" aria-hidden="true"></i></button>
+                        <button type="button" class="icon-btn format-btn" data-md-action="quote" title="Trích dẫn" aria-label="Trích dẫn"><i class="ph ph-quotes" aria-hidden="true"></i></button>
+                        <button type="button" class="icon-btn format-btn" data-md-action="link" title="Chèn liên kết" aria-label="Chèn liên kết"><i class="ph ph-link-simple" aria-hidden="true"></i></button>
+                    </div>
                     <div class="toolbar-spacer"></div>
-                    <input type="file" id="file-input" style="display: none;">
+                    <button type="button" class="toolbar-pill-btn" id="md-preview-toggle-btn" title="Bật/tắt xem trước Markdown (.md)" aria-pressed="false">
+                        <i class="ph ph-eye" aria-hidden="true"></i><span>Xem trước</span>
+                    </button>
+                    <button type="button" class="toolbar-pill-btn active" id="md-mode-toggle-btn" title="Bật/tắt hiển thị kiểu Markdown (.md)" aria-pressed="true">
+                        <i class="ph-fill ph-markdown-logo" aria-hidden="true"></i><span>MD</span>
+                    </button>
+                    <input type="file" id="file-input" multiple style="display: none;">
+                    <input type="file" id="folder-input" webkitdirectory directory multiple style="display: none;">
                 </div>
                 <form id="chat-form" class="input-form">
                     <div class="input-wrapper">
-                        <input type="text" id="message-input" placeholder="Tin nhắn..." autocomplete="off" aria-label="Nội dung tin nhắn">
+                        <textarea id="message-input" rows="1" placeholder="Tin nhắn... (Enter gửi, Shift+Enter xuống dòng, hỗ trợ Markdown)" autocomplete="off" aria-label="Nội dung tin nhắn"></textarea>
                     </div>
-                    <button type="submit" class="send-btn" id="send-btn" title="Gửi" aria-label="Gửi tin nhắn"><i
+                    <button type="submit" class="send-btn" id="send-btn" title="Gửi (Enter)" aria-label="Gửi tin nhắn"><i
                             class="ph-fill ph-paper-plane-right" aria-hidden="true"></i></button>
                 </form>
             </footer>
@@ -380,6 +423,36 @@
         </div>
     </div>
 
+    <!-- Markdown (.md) Document Viewer Modal -->
+    <div id="markdown-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="markdown-modal-title">
+        <div class="modal-content markdown-modal-content">
+            <div class="modal-header-row markdown-modal-header">
+                <div class="markdown-modal-title-wrap">
+                    <i class="ph-fill ph-markdown-logo" aria-hidden="true"></i>
+                    <h3 id="markdown-modal-title">Tài liệu Markdown (.md)</h3>
+                </div>
+                <div class="markdown-modal-controls">
+                    <button type="button" class="btn btn-secondary btn-xs" id="markdown-modal-mode-btn" title="Chuyển đổi giữa xem định dạng và mã nguồn">
+                        <i class="ph ph-code" aria-hidden="true"></i> <span>Xem gốc</span>
+                    </button>
+                    <button type="button" class="btn btn-secondary btn-xs" id="markdown-modal-copy-btn" title="Sao chép nội dung">
+                        <i class="ph ph-copy" aria-hidden="true"></i> <span>Sao chép</span>
+                    </button>
+                    <a id="markdown-modal-download" href="" download="" class="btn btn-primary btn-xs">
+                        <i class="ph ph-download-simple" aria-hidden="true"></i> Tải .md
+                    </a>
+                    <button type="button" class="icon-btn" id="markdown-modal-close" aria-label="Đóng xem Markdown">
+                        <i class="ph ph-x" aria-hidden="true"></i>
+                    </button>
+                </div>
+            </div>
+            <div class="markdown-modal-body">
+                <div class="md-content md-document-view" id="markdown-modal-rendered"></div>
+                <pre class="md-raw-view" id="markdown-modal-raw" style="display: none;"></pre>
+            </div>
+        </div>
+    </div>
+
     <!-- Room Management & QR Invite Modal -->
     <div id="room-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="room-modal-title">
         <div class="modal-content room-modal-content">
@@ -502,7 +575,9 @@
     </div>
 
     <script src="/socket.io/socket.io.js"></script>
-    <script src="/js/client.js?v=2.4.0"></script>
+    <script src="/js/zip-utils.js?v=2.5.0"></script>
+    <script src="/js/markdown-utils.js?v=2.5.0"></script>
+    <script src="/js/client.js?v=2.5.0"></script>
 </body>
 
 </html>

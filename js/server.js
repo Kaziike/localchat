@@ -63,7 +63,7 @@ const roomPinnedMessages = new Map(); // roomId -> { text, updatedBy, updatedAt 
 
 function sanitizePinnedMessage(rawText) {
     if (typeof rawText !== 'string') return '';
-    return rawText.replace(/[\r\n]+/g, ' ').trim().substring(0, 300);
+    return rawText.replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().substring(0, 300);
 }
 
 /**
@@ -332,7 +332,9 @@ app.post('/api/relay/upload-chunk', upload.single('chunk'), async (req, res) => 
             senderId,
             targetId,
             messageId,
-            timestamp
+            timestamp,
+            isFolderZip: isFolderZipRaw,
+            folderFileCount: folderFileCountRaw
         } = req.body || {};
 
         if (!req.file || typeof transferId !== 'string' || !/^[a-zA-Z0-9_-]{8,64}$/.test(transferId)) {
@@ -372,6 +374,8 @@ app.post('/api/relay/upload-chunk', upload.single('chunk'), async (req, res) => 
                 mimeType: (typeof mimeType === 'string' && mimeType) ? mimeType : 'application/octet-stream',
                 roomId,
                 senderId,
+                isFolderZip: isFolderZipRaw === 'true' || isFolderZipRaw === true,
+                folderFileCount: Math.max(0, parseInt(folderFileCountRaw, 10) || 0),
                 createdAt: Date.now()
             };
             pendingTransfers.set(transferId, transfer);
@@ -422,6 +426,8 @@ app.post('/api/relay/upload-chunk', upload.single('chunk'), async (req, res) => 
             fileSize: transfer.totalBytes,
             mimeType: transfer.mimeType,
             relayFileUrl,
+            isFolderZip: Boolean(transfer.isFolderZip),
+            folderFileCount: transfer.folderFileCount || undefined,
             timestamp: timestamp || new Date().toISOString()
         };
 

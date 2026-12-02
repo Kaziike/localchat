@@ -59,7 +59,16 @@ const currentChatName = document.getElementById('current-chat-name');
 const currentChatSubtitle = document.getElementById('current-chat-subtitle');
 const currentChatAvatar = document.getElementById('current-chat-avatar');
 const fileInput = document.getElementById('file-input');
+const folderInput = document.getElementById('folder-input');
 const attachBtn = document.getElementById('attach-btn');
+const attachFolderBtn = document.getElementById('attach-folder-btn');
+const dropZoneOverlay = document.getElementById('drop-zone-overlay');
+const mdPreviewPanel = document.getElementById('md-preview-panel');
+const mdPreviewBody = document.getElementById('md-preview-body');
+const closeMdPreviewBtn = document.getElementById('close-md-preview-btn');
+const mdPreviewToggleBtn = document.getElementById('md-preview-toggle-btn');
+const mdModeToggleBtn = document.getElementById('md-mode-toggle-btn');
+const formatToolbarButtons = document.querySelectorAll('[data-md-action]');
 const mobileBackBtn = document.getElementById('mobile-back-btn');
 const pinnedMessageContainer = document.getElementById('pinned-message-container');
 const pinnedText = document.getElementById('pinned-text');
@@ -94,8 +103,11 @@ const randomRoomBtn = document.getElementById('random-room-btn');
 
 // Transfer Progress UI
 const transferProgressCard = document.getElementById('transfer-progress-card');
+const transferIcon = document.getElementById('transfer-icon');
 const transferFilename = document.getElementById('transfer-filename');
+const transferQueueBadge = document.getElementById('transfer-queue-badge');
 const transferStats = document.getElementById('transfer-stats');
+const cancelTransferBtn = document.getElementById('cancel-transfer-btn');
 const progressBarFill = document.getElementById('progress-bar-fill');
 
 // Profile & Rename UI
@@ -127,6 +139,16 @@ const videoModalClose = document.getElementById('video-modal-close');
 const videoModalPlayer = document.getElementById('video-modal-player');
 const videoModalTitle = document.getElementById('video-modal-title');
 const videoModalDownload = document.getElementById('video-modal-download');
+
+// Markdown Document Modal UI
+const markdownModal = document.getElementById('markdown-modal');
+const markdownModalTitle = document.getElementById('markdown-modal-title');
+const markdownModalRendered = document.getElementById('markdown-modal-rendered');
+const markdownModalRaw = document.getElementById('markdown-modal-raw');
+const markdownModalModeBtn = document.getElementById('markdown-modal-mode-btn');
+const markdownModalCopyBtn = document.getElementById('markdown-modal-copy-btn');
+const markdownModalDownload = document.getElementById('markdown-modal-download');
+const markdownModalClose = document.getElementById('markdown-modal-close');
 
 // Conversation Info Drawer UI
 const toggleChatInfoBtn = document.getElementById('toggle-chat-info-btn');
@@ -206,7 +228,7 @@ const PINNED_STORAGE_KEY = 'localchat_pinned_v1';
 const DEFAULT_GENERAL_PIN = 'Hệ thống: Kênh trao đổi nội bộ qua Wi-Fi (P2P tốc độ cao, không lưu đám mây)';
 
 function loadAppSettings() {
-    const defaults = { historyLimit: 50, saveMedia: true, soundEnabled: true };
+    const defaults = { historyLimit: 50, saveMedia: true, soundEnabled: true, markdownEnabled: true };
     try {
         const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
         if (!raw) return defaults;
@@ -215,7 +237,8 @@ function loadAppSettings() {
         return {
             historyLimit: Number.isFinite(parsedLimit) && parsedLimit >= 0 ? parsedLimit : 50,
             saveMedia: typeof parsed.saveMedia === 'boolean' ? parsed.saveMedia : true,
-            soundEnabled: typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : true
+            soundEnabled: typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : true,
+            markdownEnabled: typeof parsed.markdownEnabled === 'boolean' ? parsed.markdownEnabled : true
         };
     } catch (e) {
         return defaults;
@@ -517,10 +540,47 @@ function escapeHtml(str) {
         .replace(/'/g, '&#39;');
 }
 
-function formatMessageText(text) {
-    const escaped = escapeHtml(text);
+function formatMessageText(text, format = 'markdown') {
+    const mdLib = window.LocalChatMarkdown;
+    if (mdLib) {
+        if (format === 'plain') {
+            return mdLib.renderPlainText(text);
+        }
+        return mdLib.renderMarkdown(text);
+    }
+    const escaped = escapeHtml(text).replace(/\r\n?/g, '\n');
     const urlRegex = /(https?:\/\/[^\s<]+[^<.,:;"')\]\s])/g;
-    return escaped.replace(urlRegex, url => `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`);
+    return escaped
+        .replace(urlRegex, url => `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`)
+        .replace(/\n/g, '<br>');
+}
+
+function isMarkdownFile(fileName) {
+    if (window.LocalChatMarkdown && typeof window.LocalChatMarkdown.isMarkdownFile === 'function') {
+        return window.LocalChatMarkdown.isMarkdownFile(fileName);
+    }
+    return /\.(md|markdown|mdown|mkd)$/i.test(fileName || '');
+}
+
+function isZipFile(fileName) {
+    if (window.LocalChatMarkdown && typeof window.LocalChatMarkdown.isZipFile === 'function') {
+        return window.LocalChatMarkdown.isZipFile(fileName);
+    }
+    return /\.(zip|rar|7z|tar|gz|tgz)$/i.test(fileName || '');
+}
+
+function stripMarkdownPreview(text) {
+    if (window.LocalChatMarkdown && typeof window.LocalChatMarkdown.stripMarkdownToPlain === 'function') {
+        return window.LocalChatMarkdown.stripMarkdownToPlain(text);
+    }
+    return String(text || '').replace(/\r?\n+/g, ' ').trim();
+}
+
+function messageHasMarkdown(text) {
+    if (window.LocalChatMarkdown && typeof window.LocalChatMarkdown.hasMarkdownFormatting === 'function') {
+        return window.LocalChatMarkdown.hasMarkdownFormatting(text);
+    }
+    return false;
 }
 
 function formatTime(isoString) {
@@ -703,11 +763,14 @@ function savePersistedHistory() {
                     from: m.from,
                     to: m.to,
                     content: m.content,
+                    format: m.format,
                     isFile: m.isFile,
                     fileName: m.fileName,
                     fileSize: m.fileSize,
                     mimeType: m.mimeType,
                     relayFileUrl: m.relayFileUrl,
+                    isFolderZip: m.isFolderZip,
+                    folderFileCount: m.folderFileCount,
                     timestamp: m.timestamp
                 };
             });
@@ -1155,6 +1218,7 @@ function setupDataChannel(dc, targetId) {
                         from: senderInfo,
                         to: data.to,
                         content: data.content,
+                        format: data.format || 'markdown',
                         isFile: false,
                         timestamp: data.timestamp,
                         isMine: false
@@ -1166,18 +1230,23 @@ function setupDataChannel(dc, targetId) {
                         senderDeviceId: data.senderDeviceId,
                         name: data.fileName,
                         size: data.size,
+                        mimeType: data.mimeType || '',
+                        isFolderZip: Boolean(data.isFolderZip),
+                        folderFileCount: Number(data.folderFileCount) || 0,
                         chunks: [],
                         received: 0,
                         to: data.to,
                         timestamp: data.timestamp
                     };
-                    showTransferProgress(`Đang nhận: ${data.fileName}`, 0);
+                    showTransferProgress(`Đang nhận: ${data.fileName}`, 0, '', { mode: 'transfer' });
                 }
                 else if (data.type === 'file-end') {
                     const fileData = receivingFiles[targetId];
                     if (fileData) {
                         try {
-                            const blob = new Blob(fileData.chunks);
+                            const blob = fileData.mimeType
+                                ? new Blob(fileData.chunks, { type: fileData.mimeType })
+                                : new Blob(fileData.chunks);
                             const fileUrl = URL.createObjectURL(blob);
                             const chatScope = fileData.to === 'general' ? 'general' : senderInfo.id;
 
@@ -1193,12 +1262,15 @@ function setupDataChannel(dc, targetId) {
                                 isFile: true,
                                 fileName: fileData.name,
                                 fileSize: fileData.size,
+                                mimeType: fileData.mimeType || undefined,
+                                isFolderZip: fileData.isFolderZip || undefined,
+                                folderFileCount: fileData.folderFileCount || undefined,
                                 fileUrl: fileUrl,
                                 timestamp: fileData.timestamp,
                                 isMine: false
                             });
-                            showTransferProgress(`Đã nhận: ${fileData.name}`, 100);
-                            setTimeout(hideTransferProgress, 1800);
+                            showTransferProgress(`Đã nhận: ${fileData.name}`, 100, '', { mode: 'done' });
+                            scheduleHideTransferProgress(1800);
                         } catch (e) {
                             console.error("Lỗi ghép file nhị phân:", e);
                             hideTransferProgress();
@@ -1388,21 +1460,86 @@ async function waitWebRTCBuffer(toChat) {
     }
 }
 
-function showTransferProgress(title, percent, details = '') {
+let hideTransferTimer = null;
+const transferQueue = [];
+let isProcessingTransferQueue = false;
+let transferAbortController = null;
+let queueBatchTotal = 0;
+let queueBatchIndex = 0;
+
+function showTransferProgress(title, percent, details = '', options = {}) {
+    if (hideTransferTimer) {
+        clearTimeout(hideTransferTimer);
+        hideTransferTimer = null;
+    }
+    const mode = options.mode || 'transfer';
+    const queueLabel = options.queueLabel || '';
+    const canCancel = Boolean(options.canCancel);
+
     transferProgressCard.style.display = 'flex';
     transferFilename.textContent = title;
     transferStats.textContent = details ? `${percent}% (${details})` : `${percent}%`;
-    progressBarFill.style.width = `${percent}%`;
+    progressBarFill.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+
+    if (transferQueueBadge) {
+        if (queueLabel) {
+            transferQueueBadge.textContent = queueLabel;
+            transferQueueBadge.style.display = 'inline-flex';
+        } else {
+            transferQueueBadge.style.display = 'none';
+        }
+    }
+    if (transferIcon) {
+        if (mode === 'zip') {
+            transferIcon.className = 'ph-fill ph-file-zip transfer-icon pulsing';
+        } else if (mode === 'done') {
+            transferIcon.className = 'ph-fill ph-check-circle transfer-icon done';
+        } else {
+            transferIcon.className = 'ph-fill ph-arrows-clockwise transfer-icon rotating';
+        }
+    }
+    if (cancelTransferBtn) {
+        cancelTransferBtn.style.display = canCancel ? 'flex' : 'none';
+    }
 }
 
 function hideTransferProgress() {
+    if (hideTransferTimer) {
+        clearTimeout(hideTransferTimer);
+        hideTransferTimer = null;
+    }
     transferProgressCard.style.display = 'none';
     progressBarFill.style.width = '0%';
+    if (transferQueueBadge) transferQueueBadge.style.display = 'none';
+    if (cancelTransferBtn) cancelTransferBtn.style.display = 'none';
 }
 
-function appendSentFileMessage(file, fileId, toChat, timestamp, relayFileUrl = '') {
+function scheduleHideTransferProgress(delayMs = 1800) {
+    if (hideTransferTimer) clearTimeout(hideTransferTimer);
+    hideTransferTimer = setTimeout(() => {
+        hideTransferTimer = null;
+        if (!isProcessingTransferQueue) {
+            hideTransferProgress();
+        }
+    }, delayMs);
+}
+
+function cancelActiveTransfers() {
+    transferQueue.length = 0;
+    if (transferAbortController) {
+        try { transferAbortController.abort(); } catch (e) {}
+    }
+}
+
+if (cancelTransferBtn) {
+    cancelTransferBtn.addEventListener('click', () => {
+        cancelActiveTransfers();
+    });
+}
+
+function appendSentFileMessage(file, fileId, toChat, timestamp, relayFileUrl = '', extraMeta = {}) {
     const fileUrl = URL.createObjectURL(file);
-    saveFileToIndexedDB(fileId, file.name, file.size, file, timestamp);
+    saveFileToIndexedDB(fileId, file.name, file.size, file, timestamp, toChat);
     restoredFileUrls[fileId] = fileUrl;
 
     const msg = {
@@ -1414,6 +1551,9 @@ function appendSentFileMessage(file, fileId, toChat, timestamp, relayFileUrl = '
         isFile: true,
         fileName: file.name,
         fileSize: file.size,
+        mimeType: file.type || undefined,
+        isFolderZip: extraMeta.isFolderZip ? true : undefined,
+        folderFileCount: extraMeta.folderFileCount || undefined,
         fileUrl: fileUrl,
         relayFileUrl: relayFileUrl || undefined,
         timestamp: timestamp,
@@ -1427,6 +1567,12 @@ function appendSentFileMessage(file, fileId, toChat, timestamp, relayFileUrl = '
     if (currentActiveChat === toChat) {
         renderMessage(msg);
         scrollToBottom();
+        if (typeof renderChatInfoDrawer === 'function' && appContainer.classList.contains('show-info')) {
+            renderChatInfoDrawer({ preservePinInput: true });
+        }
+    }
+    if (typeof renderStorageModal === 'function' && storageModal && storageModal.classList.contains('active')) {
+        renderStorageModal();
     }
     updateSidebar();
 }
@@ -1440,10 +1586,11 @@ function canSendFileDirectlyViaP2P(toChat) {
     return !!(dataChannels[toChat] && dataChannels[toChat].readyState === 'open');
 }
 
-async function sendFileViaServerRelay(file, toChat) {
+async function sendFileViaServerRelay(file, toChat, options = {}) {
+    const { queueLabel = '', signal = null, extraMeta = {} } = options;
     if (!socket.connected || !myInfo || !myInfo.roomId) {
         alert('Chưa kết nối tới máy chủ để truyền tập tin. Vui lòng thử lại.');
-        return;
+        return false;
     }
 
     const timestamp = new Date().toISOString();
@@ -1453,11 +1600,16 @@ async function sendFileViaServerRelay(file, toChat) {
     const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
 
     seenMessageIds.add(fileId);
-    showTransferProgress(`Đang gửi (Relay): ${file.name}`, 0);
+    showTransferProgress(`Đang gửi (Relay): ${file.name}`, 0, '', { queueLabel, canCancel: true, mode: 'transfer' });
 
     try {
         let lastResult = null;
         for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+            if (signal && signal.aborted) {
+                const abortErr = new Error('Đã hủy truyền tải.');
+                abortErr.name = 'AbortError';
+                throw abortErr;
+            }
             const start = chunkIndex * CHUNK_SIZE;
             const end = Math.min(file.size, start + CHUNK_SIZE);
             const slice = file.slice(start, end);
@@ -1474,11 +1626,18 @@ async function sendFileViaServerRelay(file, toChat) {
             formData.append('targetId', toChat);
             formData.append('messageId', fileId);
             formData.append('timestamp', timestamp);
+            if (extraMeta.isFolderZip) {
+                formData.append('isFolderZip', 'true');
+                if (extraMeta.folderFileCount) {
+                    formData.append('folderFileCount', String(extraMeta.folderFileCount));
+                }
+            }
             formData.append('chunk', slice, 'chunk.bin');
 
             const response = await fetch('/api/relay/upload-chunk', {
                 method: 'POST',
-                body: formData
+                body: formData,
+                signal: signal || undefined
             });
 
             if (!response.ok) {
@@ -1493,34 +1652,40 @@ async function sendFileViaServerRelay(file, toChat) {
             showTransferProgress(
                 `Đang gửi (Relay): ${file.name}`,
                 pct,
-                `${formatFileSize(end)} / ${formatFileSize(file.size)}`
+                `${formatFileSize(end)} / ${formatFileSize(file.size)}`,
+                { queueLabel, canCancel: true, mode: 'transfer' }
             );
         }
 
-        showTransferProgress(`Đã gửi: ${file.name}`, 100);
-        setTimeout(hideTransferProgress, 1800);
-        appendSentFileMessage(file, fileId, toChat, timestamp, lastResult && lastResult.fileUrl);
+        showTransferProgress(`Đã gửi: ${file.name}`, 100, '', { queueLabel, canCancel: false, mode: 'done' });
+        appendSentFileMessage(file, fileId, toChat, timestamp, lastResult && lastResult.fileUrl, extraMeta);
+        return true;
     } catch (e) {
+        if (e && e.name === 'AbortError') {
+            return false;
+        }
         console.error('Lỗi gửi file qua Relay:', e);
-        alert('Không thể truyền tập tin qua máy chủ. Vui lòng kiểm tra kết nối mạng.');
-        hideTransferProgress();
+        alert(`Không thể truyền tập tin "${file.name}" qua máy chủ. Vui lòng kiểm tra kết nối mạng.`);
+        return false;
     }
 }
 
-async function sendFile(file, toChat) {
-    if (!file) return;
+async function sendFile(file, toChat, options = {}) {
+    if (!file) return false;
+    const { queueLabel = '', signal = null, extraMeta = {} } = options;
+
+    if (signal && signal.aborted) return false;
 
     // Nếu WebRTC DataChannel bị chặn (AP Isolation / tường lửa trường), tự động chuyển sang Relay qua Server
     if (!canSendFileDirectlyViaP2P(toChat)) {
-        await sendFileViaServerRelay(file, toChat);
-        return;
+        return await sendFileViaServerRelay(file, toChat, options);
     }
 
     const timestamp = new Date().toISOString();
     const fileId = generateId();
     seenMessageIds.add(fileId);
 
-    showTransferProgress(`Đang gửi: ${file.name}`, 0);
+    showTransferProgress(`Đang gửi: ${file.name}`, 0, '', { queueLabel, canCancel: true, mode: 'transfer' });
 
     sendViaWebRTC({
         id: fileId,
@@ -1528,6 +1693,9 @@ async function sendFile(file, toChat) {
         type: 'file-start',
         fileName: file.name,
         size: file.size,
+        mimeType: file.type || '',
+        isFolderZip: Boolean(extraMeta.isFolderZip),
+        folderFileCount: extraMeta.folderFileCount || 0,
         to: toChat,
         timestamp: timestamp
     });
@@ -1537,6 +1705,9 @@ async function sendFile(file, toChat) {
 
     try {
         while (offset < file.size) {
+            if (signal && signal.aborted) {
+                return false;
+            }
             await waitWebRTCBuffer(toChat);
             const slice = file.slice(offset, offset + chunkSize);
             const arrayBuffer = await slice.arrayBuffer();
@@ -1544,8 +1715,14 @@ async function sendFile(file, toChat) {
             sendBinaryViaWebRTC(arrayBuffer, toChat);
 
             offset += chunkSize;
-            const pct = Math.min(100, Math.round((offset / file.size) * 100));
-            showTransferProgress(`Đang gửi: ${file.name}`, pct, `${formatFileSize(offset)} / ${formatFileSize(file.size)}`);
+            const sentBytes = Math.min(offset, file.size);
+            const pct = Math.min(100, Math.round((sentBytes / file.size) * 100));
+            showTransferProgress(
+                `Đang gửi: ${file.name}`,
+                pct,
+                `${formatFileSize(sentBytes)} / ${formatFileSize(file.size)}`,
+                { queueLabel, canCancel: true, mode: 'transfer' }
+            );
         }
 
         sendViaWebRTC({
@@ -1553,14 +1730,137 @@ async function sendFile(file, toChat) {
             to: toChat
         });
 
-        showTransferProgress(`Đã gửi: ${file.name}`, 100);
-        setTimeout(hideTransferProgress, 1800);
-        appendSentFileMessage(file, fileId, toChat, timestamp);
+        showTransferProgress(`Đã gửi: ${file.name}`, 100, '', { queueLabel, canCancel: false, mode: 'done' });
+        appendSentFileMessage(file, fileId, toChat, timestamp, '', extraMeta);
+        return true;
     } catch (e) {
+        if (e && e.name === 'AbortError') return false;
         console.error('Lỗi gửi file P2P, chuyển sang Relay:', e);
-        hideTransferProgress();
-        await sendFileViaServerRelay(file, toChat);
+        return await sendFileViaServerRelay(file, toChat, options);
     }
+}
+
+function enqueueTransferTasks(tasks) {
+    const validTasks = (tasks || []).filter(Boolean);
+    if (validTasks.length === 0) return;
+
+    if (!isProcessingTransferQueue) {
+        queueBatchTotal = validTasks.length;
+        queueBatchIndex = 0;
+    } else {
+        queueBatchTotal += validTasks.length;
+    }
+    transferQueue.push(...validTasks);
+    processTransferQueue();
+}
+
+async function processTransferQueue() {
+    if (isProcessingTransferQueue) return;
+    isProcessingTransferQueue = true;
+    let sentSuccessCount = 0;
+    let wasCancelled = false;
+
+    try {
+        while (transferQueue.length > 0) {
+            const task = transferQueue.shift();
+            queueBatchIndex++;
+            const queueLabel = queueBatchTotal > 1 ? `${queueBatchIndex}/${queueBatchTotal}` : '';
+            transferAbortController = typeof AbortController === 'function' ? new AbortController() : null;
+            const signal = transferAbortController ? transferAbortController.signal : null;
+
+            if (task.kind === 'folder') {
+                if (!window.LocalChatZip) {
+                    alert('Không thể tải mô-đun nén ZIP. Vui lòng tải lại trang.');
+                    continue;
+                }
+                const folderName = task.folderName || 'ThuMuc';
+                const totalItems = (task.entries || []).filter(e => e && !e.isDirectory).length;
+                showTransferProgress(
+                    `Đang nén thư mục: ${folderName}`,
+                    0,
+                    `0/${totalItems} tệp`,
+                    { queueLabel, canCancel: true, mode: 'zip' }
+                );
+
+                try {
+                    const zipResult = await window.LocalChatZip.createZipFile(folderName, task.entries, {
+                        signal,
+                        onProgress: (info) => {
+                            showTransferProgress(
+                                `Đang nén thư mục: ${folderName}`,
+                                info.percent,
+                                `${info.processedFiles}/${info.totalFiles} tệp`,
+                                { queueLabel, canCancel: true, mode: 'zip' }
+                            );
+                        }
+                    });
+                    if (signal && signal.aborted) {
+                        wasCancelled = true;
+                        break;
+                    }
+                    const ok = await sendFile(zipResult.file, task.toChat, {
+                        queueLabel,
+                        signal,
+                        extraMeta: {
+                            isFolderZip: true,
+                            folderFileCount: zipResult.fileCount
+                        }
+                    });
+                    if (ok) sentSuccessCount++;
+                    if (signal && signal.aborted) {
+                        wasCancelled = true;
+                        break;
+                    }
+                } catch (err) {
+                    if (err && err.name === 'AbortError') {
+                        wasCancelled = true;
+                        break;
+                    }
+                    console.error(`Lỗi nén thư mục "${folderName}":`, err);
+                    alert(`Không thể nén thư mục "${folderName}" thành .zip.`);
+                }
+            } else if (task.kind === 'file' && task.file) {
+                const ok = await sendFile(task.file, task.toChat, {
+                    queueLabel,
+                    signal,
+                    extraMeta: task.extraMeta || {}
+                });
+                if (ok) sentSuccessCount++;
+                if (signal && signal.aborted) {
+                    wasCancelled = true;
+                    break;
+                }
+            }
+        }
+    } finally {
+        isProcessingTransferQueue = false;
+        transferAbortController = null;
+        const completedBatch = queueBatchTotal;
+        queueBatchTotal = 0;
+        queueBatchIndex = 0;
+
+        if (wasCancelled) {
+            showTransferProgress('Đã hủy truyền tải', 0, '', { mode: 'transfer', canCancel: false });
+            scheduleHideTransferProgress(1200);
+        } else if (sentSuccessCount > 1) {
+            showTransferProgress(`Đã gửi xong ${sentSuccessCount}/${completedBatch} mục`, 100, '', { mode: 'done', canCancel: false });
+            scheduleHideTransferProgress(2200);
+        } else if (sentSuccessCount === 1) {
+            scheduleHideTransferProgress(1800);
+        } else {
+            hideTransferProgress();
+        }
+    }
+}
+
+function enqueueFilesForChat(fileList, toChat) {
+    const files = Array.from(fileList || []).filter(Boolean);
+    if (files.length === 0) return;
+    enqueueTransferTasks(files.map(file => ({
+        kind: 'file',
+        file,
+        toChat
+    })));
 }
 
 // =========================================================
@@ -2006,9 +2306,12 @@ function getLastMessagePreview(chatId) {
     const isMine = isMessageMine(msg);
     const prefix = isMine ? 'Bạn: ' : '';
     if (msg.isFile) {
+        if (msg.isFolderZip) {
+            return `${prefix}[Thư mục .zip] ${msg.fileName || 'folder.zip'}`;
+        }
         return `${prefix}[Tập tin] ${msg.fileName || 'file'}`;
     }
-    return `${prefix}${msg.content || ''}`;
+    return `${prefix}${stripMarkdownPreview(msg.content || '')}`;
 }
 
 window.switchChat = function (chatId) {
@@ -2081,15 +2384,23 @@ function renderMessage(msg, isHighlighted = false) {
     const msgDiv = document.createElement('div');
     msgDiv.className = `message ${isMine ? 'mine' : ''}`;
 
+    const isPlainFormat = msg.format === 'plain';
+    const hasMdSyntax = !msg.isFile && !isPlainFormat && messageHasMarkdown(msg.content);
+
     let contentHtml = '';
     if (msg.isFile) {
         const safeFileName = escapeHtml(msg.fileName || 'tap-tin');
         const formattedSize = msg.fileSize ? formatFileSize(msg.fileSize) : 'Tải xuống';
         const isImg = isImageFile(msg.fileName);
         const isVid = isVideoFile(msg.fileName);
+        const isMd = isMarkdownFile(msg.fileName);
+        const isZip = Boolean(msg.isFolderZip) || isZipFile(msg.fileName);
 
         const localBlobUrl = msg.fileUrl || restoredFileUrls[msg.id];
         const downloadUrl = localBlobUrl || msg.relayFileUrl;
+        const folderZipLabel = msg.isFolderZip
+            ? `Thư mục nén .zip${msg.folderFileCount ? ` (${msg.folderFileCount} tệp)` : ''}`
+            : '';
 
         if (isImg && localBlobUrl) {
             contentHtml = `
@@ -2126,16 +2437,42 @@ function renderMessage(msg, isHighlighted = false) {
                     </div>
                 </a>
             `;
-        } else if (downloadUrl) {
+        } else if (isMd && downloadUrl) {
             const subLabel = !localBlobUrl && msg.relayFileUrl
                 ? `${formattedSize} • Tải từ Relay`
-                : formattedSize;
+                : `${formattedSize} • Tài liệu Markdown (.md)`;
             contentHtml = `
-                <a href="${escapeHtml(downloadUrl)}" target="_blank" download="${safeFileName}" class="msg-file">
-                    <i class="ph-fill ${isImg ? 'ph-file-image' : 'ph-file-doc'}"></i>
+                <div class="msg-file-md-card">
+                    <a href="${escapeHtml(downloadUrl)}" target="_blank" download="${safeFileName}" class="msg-file">
+                        <i class="ph-fill ph-markdown-logo"></i>
+                        <div class="file-info">
+                            <span class="file-name">${safeFileName}</span>
+                            <span class="file-size">${subLabel}</span>
+                        </div>
+                    </a>
+                    <button type="button" class="msg-md-preview-btn js-open-markdown">
+                        <i class="ph ph-eye" aria-hidden="true"></i> Xem định dạng .md
+                    </button>
+                </div>
+            `;
+        } else if (downloadUrl) {
+            const parts = [formattedSize];
+            if (folderZipLabel) parts.push(folderZipLabel);
+            if (!localBlobUrl && msg.relayFileUrl) parts.push('Tải từ Relay');
+            const subLabel = parts.join(' • ');
+            const fileIcon = isImg
+                ? 'ph-file-image'
+                : isZip
+                    ? 'ph-file-zip'
+                    : isMd
+                        ? 'ph-markdown-logo'
+                        : 'ph-file-doc';
+            contentHtml = `
+                <a href="${escapeHtml(downloadUrl)}" target="_blank" download="${safeFileName}" class="msg-file${msg.isFolderZip ? ' msg-file-folder-zip' : ''}">
+                    <i class="ph-fill ${fileIcon}"></i>
                     <div class="file-info">
                         <span class="file-name">${safeFileName}</span>
-                        <span class="file-size">${subLabel}</span>
+                        <span class="file-size">${escapeHtml(subLabel)}</span>
                     </div>
                 </a>
             `;
@@ -2151,10 +2488,14 @@ function renderMessage(msg, isHighlighted = false) {
             `;
         }
     } else {
-        contentHtml = formatMessageText(msg.content);
+        const renderedHtml = formatMessageText(msg.content, isPlainFormat ? 'plain' : 'markdown');
+        contentHtml = `<div class="msg-text ${isPlainFormat ? 'msg-plain-text' : 'md-content'}">${renderedHtml}</div>`;
     }
 
     const senderName = msg.from ? escapeHtml(msg.from.name || 'Người dùng') : 'Người dùng';
+    const mdToggleBtnHtml = hasMdSyntax
+        ? `<button type="button" class="msg-md-toggle-btn" title="Chuyển xem định dạng .md / văn bản gốc" aria-label="Chuyển xem định dạng Markdown">.md</button>`
+        : '';
     const pinButtonHtml = (!msg.isFile && msg.content)
         ? `<button type="button" class="msg-pin-btn" title="Ghim tin nhắn này" aria-label="Ghim tin nhắn"><i class="ph ph-push-pin"></i></button>`
         : '';
@@ -2165,10 +2506,11 @@ function renderMessage(msg, isHighlighted = false) {
         </div>
         <div class="msg-content-wrapper">
             <span class="msg-sender">${senderName}</span>
-            <div class="msg-bubble ${isHighlighted ? 'highlighted' : ''}">
+            <div class="msg-bubble ${isHighlighted ? 'highlighted' : ''}${hasMdSyntax ? ' has-markdown' : ''}">
                 ${contentHtml}
-                <div class="msg-meta-row" style="display:flex;align-items:center;justify-content:flex-end;gap:2px;">
+                <div class="msg-meta-row">
                     <span class="msg-time">${escapeHtml(formatTime(msg.timestamp))}</span>
+                    ${mdToggleBtnHtml}
                     ${pinButtonHtml}
                 </div>
             </div>
@@ -2197,10 +2539,46 @@ function renderMessage(msg, isHighlighted = false) {
         });
     }
 
+    const openMdBtn = msgDiv.querySelector('.js-open-markdown');
+    if (openMdBtn) {
+        const localBlobUrl = msg.fileUrl || restoredFileUrls[msg.id];
+        const downloadUrl = localBlobUrl || msg.relayFileUrl;
+        openMdBtn.addEventListener('click', () => {
+            openMarkdownFileModal(downloadUrl, msg.fileName || 'document.md');
+        });
+    }
+
+    // Toggle rendered Markdown vs raw text on message bubble
+    const mdToggleBtn = msgDiv.querySelector('.msg-md-toggle-btn');
+    if (mdToggleBtn) {
+        let showingRaw = false;
+        const msgTextEl = msgDiv.querySelector('.msg-text');
+        mdToggleBtn.addEventListener('click', () => {
+            if (!msgTextEl) return;
+            showingRaw = !showingRaw;
+            if (showingRaw) {
+                msgTextEl.classList.remove('md-content');
+                msgTextEl.classList.add('msg-raw-source');
+                msgTextEl.textContent = msg.content || '';
+                mdToggleBtn.classList.add('is-raw');
+                mdToggleBtn.textContent = 'Gốc';
+            } else {
+                msgTextEl.classList.remove('msg-raw-source');
+                msgTextEl.classList.add('md-content');
+                msgTextEl.innerHTML = formatMessageText(msg.content, 'markdown');
+                bindMarkdownCodeCopyButtons(msgTextEl);
+                mdToggleBtn.classList.remove('is-raw');
+                mdToggleBtn.textContent = '.md';
+            }
+        });
+    }
+
+    bindMarkdownCodeCopyButtons(msgDiv);
+
     const msgPinBtn = msgDiv.querySelector('.msg-pin-btn');
     if (msgPinBtn) {
         msgPinBtn.addEventListener('click', () => {
-            submitPinnedMessage(currentActiveChat, msg.content);
+            submitPinnedMessage(currentActiveChat, stripMarkdownPreview(msg.content));
         });
     }
 
@@ -2263,6 +2641,131 @@ if (videoModal) {
         if (e.target === videoModal) {
             closeVideoModal();
         }
+    });
+}
+
+// =========================================================
+// MARKDOWN (.md) CODE COPY & DOCUMENT VIEWER MODAL
+// =========================================================
+async function copyTextToClipboard(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        return;
+    }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+}
+
+function bindMarkdownCodeCopyButtons(containerEl) {
+    if (!containerEl) return;
+    containerEl.querySelectorAll('.md-copy-code-btn').forEach(btn => {
+        if (btn.dataset.boundCopy) return;
+        btn.dataset.boundCopy = '1';
+        btn.addEventListener('click', async () => {
+            const block = btn.closest('.md-code-block');
+            const codeEl = block && block.querySelector('pre code');
+            if (!codeEl) return;
+            try {
+                await copyTextToClipboard(codeEl.textContent || '');
+                const prevHtml = btn.innerHTML;
+                btn.innerHTML = '<i class="ph ph-check" aria-hidden="true"></i> Đã chép';
+                btn.classList.add('is-copied');
+                setTimeout(() => {
+                    btn.innerHTML = prevHtml;
+                    btn.classList.remove('is-copied');
+                }, 1500);
+            } catch (e) {}
+        });
+    });
+}
+
+let currentMarkdownModalRaw = '';
+let isMarkdownModalRawMode = false;
+
+function updateMarkdownModalModeUI() {
+    if (!markdownModalRendered || !markdownModalRaw) return;
+    markdownModalRendered.style.display = isMarkdownModalRawMode ? 'none' : 'block';
+    markdownModalRaw.style.display = isMarkdownModalRawMode ? 'block' : 'none';
+    if (markdownModalModeBtn) {
+        markdownModalModeBtn.innerHTML = isMarkdownModalRawMode
+            ? '<i class="ph-fill ph-markdown-logo" aria-hidden="true"></i> <span>Xem định dạng</span>'
+            : '<i class="ph ph-code" aria-hidden="true"></i> <span>Xem gốc</span>';
+    }
+}
+
+async function openMarkdownFileModal(fileUrl, fileName) {
+    if (!fileUrl || !markdownModal) return;
+    currentMarkdownModalRaw = '';
+    isMarkdownModalRawMode = false;
+
+    if (markdownModalTitle) markdownModalTitle.textContent = fileName || 'Tài liệu Markdown (.md)';
+    if (markdownModalDownload) {
+        markdownModalDownload.href = fileUrl;
+        markdownModalDownload.download = fileName || 'document.md';
+    }
+    if (markdownModalRendered) {
+        markdownModalRendered.innerHTML = '<div class="drawer-media-empty">Đang tải nội dung Markdown...</div>';
+    }
+    if (markdownModalRaw) markdownModalRaw.textContent = '';
+    updateMarkdownModalModeUI();
+    markdownModal.classList.add('active');
+
+    try {
+        const res = await fetch(fileUrl);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const text = await res.text();
+        currentMarkdownModalRaw = text;
+        if (markdownModalRendered) {
+            markdownModalRendered.innerHTML = formatMessageText(text, 'markdown');
+            bindMarkdownCodeCopyButtons(markdownModalRendered);
+        }
+        if (markdownModalRaw) {
+            markdownModalRaw.textContent = text;
+        }
+    } catch (e) {
+        if (markdownModalRendered) {
+            markdownModalRendered.innerHTML = '<div class="drawer-media-empty">Không thể đọc nội dung tệp Markdown này. Bạn có thể bấm nút Tải .md ở góc trên.</div>';
+        }
+    }
+}
+window.openMarkdownFileModal = openMarkdownFileModal;
+
+function closeMarkdownModal() {
+    if (!markdownModal) return;
+    markdownModal.classList.remove('active');
+}
+
+if (markdownModalClose) {
+    markdownModalClose.addEventListener('click', closeMarkdownModal);
+}
+if (markdownModal) {
+    markdownModal.addEventListener('click', (e) => {
+        if (e.target === markdownModal) closeMarkdownModal();
+    });
+}
+if (markdownModalModeBtn) {
+    markdownModalModeBtn.addEventListener('click', () => {
+        isMarkdownModalRawMode = !isMarkdownModalRawMode;
+        updateMarkdownModalModeUI();
+    });
+}
+if (markdownModalCopyBtn) {
+    markdownModalCopyBtn.addEventListener('click', async () => {
+        if (!currentMarkdownModalRaw) return;
+        try {
+            await copyTextToClipboard(currentMarkdownModalRaw);
+            const prevHtml = markdownModalCopyBtn.innerHTML;
+            markdownModalCopyBtn.innerHTML = '<i class="ph ph-check" aria-hidden="true"></i> <span>Đã chép</span>';
+            setTimeout(() => {
+                markdownModalCopyBtn.innerHTML = prevHtml;
+            }, 1500);
+        } catch (e) {}
     });
 }
 
@@ -2541,9 +3044,15 @@ function renderDrawerMedia() {
             list.className = 'drawer-item-list';
             visibleItems.forEach(item => {
                 if (category === 'files') {
-                    const card = document.createElement(item.downloadUrl ? 'a' : 'div');
+                    const isMd = isMarkdownFile(item.fileName);
+                    const isZip = isZipFile(item.fileName);
+                    const fileIcon = isMd ? 'ph-markdown-logo' : (isZip ? 'ph-file-zip' : 'ph-file-doc');
+                    const card = document.createElement(item.downloadUrl ? (isMd ? 'button' : 'a') : 'div');
                     card.className = 'drawer-item-card';
-                    if (item.downloadUrl) {
+                    if (item.downloadUrl && isMd) {
+                        card.type = 'button';
+                        card.addEventListener('click', () => openMarkdownFileModal(item.downloadUrl, item.fileName));
+                    } else if (item.downloadUrl) {
                         card.href = item.downloadUrl;
                         card.target = '_blank';
                         card.rel = 'noopener noreferrer';
@@ -2552,10 +3061,10 @@ function renderDrawerMedia() {
                         card.classList.add('is-unavailable');
                     }
                     card.innerHTML = `
-                        <div class="drawer-item-icon"><i class="ph-fill ph-file-zip"></i></div>
+                        <div class="drawer-item-icon"><i class="ph-fill ${fileIcon}"></i></div>
                         <div class="drawer-item-info">
                             <div class="drawer-item-name">${escapeHtml(item.fileName)}</div>
-                            <div class="drawer-item-meta">${escapeHtml(formatFileSize(item.fileSize))} • ${escapeHtml(formatTime(item.timestamp))}${item.downloadUrl ? '' : ' • Không còn tệp đệm'}</div>
+                            <div class="drawer-item-meta">${escapeHtml(formatFileSize(item.fileSize))} • ${escapeHtml(formatTime(item.timestamp))}${isMd && item.downloadUrl ? ' • Bấm xem .md' : (item.downloadUrl ? '' : ' • Không còn tệp đệm')}</div>
                         </div>
                     `;
                     list.appendChild(card);
@@ -2939,7 +3448,9 @@ if (clearAllCacheBtn) {
 
 document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-        if (videoModal && videoModal.classList.contains('active')) {
+        if (markdownModal && markdownModal.classList.contains('active')) {
+            closeMarkdownModal();
+        } else if (videoModal && videoModal.classList.contains('active')) {
             closeVideoModal();
         } else if (storageModal && storageModal.classList.contains('active')) {
             closeStorageModal();
@@ -2953,12 +3464,231 @@ togglePinnedBtn.addEventListener('click', () => {
     pinnedCaretIcon.className = pinnedMessageContainer.classList.contains('collapsed') ? 'ph ph-caret-down' : 'ph ph-caret-up';
 });
 
+// =========================================================
+// FORMATTED TEXT & MARKDOWN COMPOSER (In đậm, nghiêng, xuống dòng, .md)
+// =========================================================
+let isMdPreviewOpen = false;
+
+function autoResizeMessageInput() {
+    if (!messageInput) return;
+    messageInput.style.height = 'auto';
+    const maxHeight = 140;
+    const nextHeight = Math.min(messageInput.scrollHeight, maxHeight);
+    messageInput.style.height = `${Math.max(24, nextHeight)}px`;
+    messageInput.style.overflowY = messageInput.scrollHeight > maxHeight ? 'auto' : 'hidden';
+}
+
+function updateMdModeUI() {
+    const enabled = appSettings.markdownEnabled !== false;
+    if (mdModeToggleBtn) {
+        mdModeToggleBtn.classList.toggle('active', enabled);
+        mdModeToggleBtn.setAttribute('aria-pressed', String(enabled));
+        mdModeToggleBtn.title = enabled
+            ? 'Đang bật hiển thị Markdown (.md) — Bấm để chuyển văn bản thường'
+            : 'Đang gửi văn bản thường — Bấm để bật Markdown (.md)';
+    }
+    if (messageInput) {
+        messageInput.placeholder = enabled
+            ? 'Tin nhắn... (Enter gửi, Shift+Enter xuống dòng, hỗ trợ Markdown .md)'
+            : 'Tin nhắn thường... (Enter gửi, Shift+Enter xuống dòng)';
+    }
+    renderLiveMdPreview();
+}
+
+function renderLiveMdPreview() {
+    if (!mdPreviewPanel || !mdPreviewBody) return;
+    if (!isMdPreviewOpen) {
+        mdPreviewPanel.style.display = 'none';
+        return;
+    }
+    mdPreviewPanel.style.display = 'block';
+    const text = messageInput ? messageInput.value : '';
+    if (!text.trim()) {
+        mdPreviewBody.innerHTML = '<span class="md-preview-placeholder">Nhập nội dung với **in đậm**, *in nghiêng*, `mã`, # Tiêu đề, danh sách hoặc Shift+Enter xuống dòng...</span>';
+        return;
+    }
+    const mode = appSettings.markdownEnabled !== false ? 'markdown' : 'plain';
+    mdPreviewBody.innerHTML = formatMessageText(text, mode);
+    bindMarkdownCodeCopyButtons(mdPreviewBody);
+}
+
+function toggleMdPreview(forceState) {
+    isMdPreviewOpen = typeof forceState === 'boolean' ? forceState : !isMdPreviewOpen;
+    if (mdPreviewToggleBtn) {
+        mdPreviewToggleBtn.classList.toggle('active', isMdPreviewOpen);
+        mdPreviewToggleBtn.setAttribute('aria-pressed', String(isMdPreviewOpen));
+    }
+    renderLiveMdPreview();
+}
+
+function applyMarkdownFormat(action) {
+    if (!messageInput) return;
+    // Tự động bật chế độ MD khi người dùng nhấn nút định dạng
+    if (appSettings.markdownEnabled === false) {
+        appSettings.markdownEnabled = true;
+        saveAppSettings();
+        updateMdModeUI();
+    }
+
+    const start = messageInput.selectionStart ?? messageInput.value.length;
+    const end = messageInput.selectionEnd ?? messageInput.value.length;
+    const value = messageInput.value;
+    const selected = value.slice(start, end);
+
+    let replacement = '';
+    let selectStart = start;
+    let selectEnd = end;
+
+    function wrapInline(prefix, suffix, placeholder) {
+        const inner = selected || placeholder;
+        replacement = `${prefix}${inner}${suffix}`;
+        selectStart = start + prefix.length;
+        selectEnd = selectStart + inner.length;
+    }
+
+    function prefixLines(linePrefix, placeholder) {
+        const target = selected || placeholder;
+        const prefixed = target
+            .split('\n')
+            .map(line => (line.startsWith(linePrefix) ? line : `${linePrefix}${line}`))
+            .join('\n');
+        const needsLeadingNewline = start > 0 && value[start - 1] !== '\n';
+        const lead = needsLeadingNewline ? '\n' : '';
+        replacement = `${lead}${prefixed}`;
+        selectStart = start + lead.length + (selected ? 0 : linePrefix.length);
+        selectEnd = start + replacement.length;
+    }
+
+    switch (action) {
+        case 'bold':
+            wrapInline('**', '**', 'chữ in đậm');
+            break;
+        case 'italic':
+            wrapInline('*', '*', 'chữ in nghiêng');
+            break;
+        case 'strike':
+            wrapInline('~~', '~~', 'gạch ngang');
+            break;
+        case 'code':
+            wrapInline('`', '`', 'code');
+            break;
+        case 'codeblock': {
+            const inner = selected || '// nhập mã nguồn...';
+            const needsLead = start > 0 && value[start - 1] !== '\n';
+            const lead = needsLead ? '\n' : '';
+            const open = `${lead}\`\`\`\n`;
+            const close = `\n\`\`\``;
+            replacement = `${open}${inner}${close}`;
+            selectStart = start + open.length;
+            selectEnd = selectStart + inner.length;
+            break;
+        }
+        case 'heading':
+            prefixLines('## ', 'Tiêu đề');
+            break;
+        case 'ul':
+            prefixLines('- ', 'Mục danh sách');
+            break;
+        case 'quote':
+            prefixLines('> ', 'Nội dung trích dẫn');
+            break;
+        case 'link': {
+            if (selected && /^https?:\/\//i.test(selected.trim())) {
+                const label = 'Tên liên kết';
+                replacement = `[${label}](${selected.trim()})`;
+                selectStart = start + 1;
+                selectEnd = selectStart + label.length;
+            } else {
+                const label = selected || 'Tên liên kết';
+                const url = 'https://';
+                replacement = `[${label}](${url})`;
+                selectStart = start + label.length + 3;
+                selectEnd = selectStart + url.length;
+            }
+            break;
+        }
+        default:
+            return;
+    }
+
+    messageInput.value = value.slice(0, start) + replacement + value.slice(end);
+    messageInput.focus();
+    messageInput.setSelectionRange(selectStart, selectEnd);
+    autoResizeMessageInput();
+    renderLiveMdPreview();
+}
+
+formatToolbarButtons.forEach(btn => {
+    btn.addEventListener('click', () => {
+        applyMarkdownFormat(btn.dataset.mdAction);
+    });
+});
+
+if (mdPreviewToggleBtn) {
+    mdPreviewToggleBtn.addEventListener('click', () => toggleMdPreview());
+}
+if (closeMdPreviewBtn) {
+    closeMdPreviewBtn.addEventListener('click', () => toggleMdPreview(false));
+}
+if (mdModeToggleBtn) {
+    mdModeToggleBtn.addEventListener('click', () => {
+        appSettings.markdownEnabled = appSettings.markdownEnabled === false;
+        saveAppSettings();
+        updateMdModeUI();
+    });
+}
+
+if (messageInput) {
+    messageInput.addEventListener('input', () => {
+        autoResizeMessageInput();
+        renderLiveMdPreview();
+    });
+
+    messageInput.addEventListener('keydown', (e) => {
+        if (e.isComposing) return;
+
+        // Enter gửi, Shift+Enter xuống dòng
+        if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            if (typeof chatForm.requestSubmit === 'function') {
+                chatForm.requestSubmit();
+            } else {
+                chatForm.dispatchEvent(new Event('submit', { cancelable: true }));
+            }
+            return;
+        }
+
+        // Phím tắt định dạng văn bản
+        if (e.ctrlKey || e.metaKey) {
+            const key = e.key.toLowerCase();
+            if (key === 'b' && !e.shiftKey) {
+                e.preventDefault();
+                applyMarkdownFormat('bold');
+            } else if (key === 'i' && !e.shiftKey) {
+                e.preventDefault();
+                applyMarkdownFormat('italic');
+            } else if (key === 'e' && !e.shiftKey) {
+                e.preventDefault();
+                applyMarkdownFormat('code');
+            } else if (key === 'x' && e.shiftKey) {
+                e.preventDefault();
+                applyMarkdownFormat('strike');
+            }
+        }
+    });
+}
+
+updateMdModeUI();
+
 // Gửi tin nhắn
 chatForm.addEventListener('submit', (e) => {
     e.preventDefault();
-    const content = messageInput.value.trim();
-    if (!content) return;
+    const rawValue = messageInput.value.replace(/\r\n?/g, '\n');
+    if (!rawValue.trim()) return;
+    const content = rawValue.replace(/^\n+|\n+$/g, '').trimEnd();
+    if (!content.trim()) return;
 
+    const format = appSettings.markdownEnabled !== false ? 'markdown' : 'plain';
     const timestamp = new Date().toISOString();
     const msgId = generateId();
     seenMessageIds.add(msgId);
@@ -2969,6 +3699,7 @@ chatForm.addEventListener('submit', (e) => {
         type: 'text',
         to: currentActiveChat,
         content: content,
+        format: format,
         timestamp: timestamp
     };
 
@@ -2980,6 +3711,7 @@ chatForm.addEventListener('submit', (e) => {
         from: myInfo,
         to: currentActiveChat,
         content: content,
+        format: format,
         isFile: false,
         timestamp: timestamp,
         isMine: true
@@ -3000,66 +3732,160 @@ chatForm.addEventListener('submit', (e) => {
     }
 
     messageInput.value = '';
+    autoResizeMessageInput();
+    renderLiveMdPreview();
 });
 
-// Đính kèm tập tin
+// =========================================================
+// ĐÍNH KÈM NHIỀU TẬP TIN, THƯ MỤC (TỰ ĐỘNG NÉN .ZIP) & KÉO THẢ
+// =========================================================
 attachBtn.addEventListener('click', () => {
     fileInput.click();
 });
 
-fileInput.addEventListener('change', async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-
-    attachBtn.disabled = true;
-    try {
-        await sendFile(file, currentActiveChat);
-    } finally {
-        fileInput.value = '';
-        attachBtn.disabled = false;
-    }
+fileInput.addEventListener('change', (e) => {
+    const files = Array.from(e.target.files || []);
+    fileInput.value = '';
+    if (files.length === 0) return;
+    enqueueFilesForChat(files, currentActiveChat);
 });
 
-// Kéo thả tập tin
+if (attachFolderBtn && folderInput) {
+    attachFolderBtn.addEventListener('click', () => {
+        folderInput.click();
+    });
+
+    folderInput.addEventListener('change', (e) => {
+        const files = Array.from(e.target.files || []);
+        folderInput.value = '';
+        if (files.length === 0) return;
+
+        if (!window.LocalChatZip) {
+            enqueueFilesForChat(files, currentActiveChat);
+            return;
+        }
+        const groupedFolders = window.LocalChatZip.groupFolderInputFiles(files);
+        const targetChat = currentActiveChat;
+        const tasks = groupedFolders.map(folder => ({
+            kind: 'folder',
+            folderName: folder.folderName,
+            entries: folder.entries,
+            toChat: targetChat
+        }));
+        enqueueTransferTasks(tasks);
+    });
+}
+
+// Kéo thả nhiều tập tin hoặc thư mục (tự động nén .zip cho thư mục)
 const chatArea = document.getElementById('chat-area');
+let dragDepth = 0;
 
-['dragenter', 'dragover'].forEach(eventName => {
-    chatArea.addEventListener(eventName, (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        chatArea.classList.add('drag-over');
-    }, false);
-});
+chatArea.addEventListener('dragenter', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepth++;
+    chatArea.classList.add('drag-over');
+}, false);
 
-['dragleave', 'drop'].forEach(eventName => {
-    chatArea.addEventListener(eventName, (e) => {
-        e.preventDefault();
-        e.stopPropagation();
+chatArea.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    chatArea.classList.add('drag-over');
+}, false);
+
+chatArea.addEventListener('dragleave', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) {
         chatArea.classList.remove('drag-over');
-    }, false);
-});
+    }
+}, false);
 
 chatArea.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepth = 0;
+    chatArea.classList.remove('drag-over');
+
     const dt = e.dataTransfer;
-    const files = dt.files;
-    if (files && files.length > 0) {
-        await sendFile(files[0], currentActiveChat);
+    if (!dt) return;
+    const targetChat = currentActiveChat;
+
+    // Thu thập đồng bộ FileSystemEntry trước mọi thao tác async (tránh trình duyệt xóa dataTransfer)
+    const rawEntries = [];
+    if (dt.items && dt.items.length > 0) {
+        for (let i = 0; i < dt.items.length; i++) {
+            const item = dt.items[i];
+            if (item.kind === 'file' && typeof item.webkitGetAsEntry === 'function') {
+                const entry = item.webkitGetAsEntry();
+                if (entry) rawEntries.push(entry);
+            }
+        }
+    }
+    const fallbackFiles = Array.from(dt.files || []);
+
+    if (rawEntries.length > 0 && window.LocalChatZip) {
+        const tasks = [];
+        for (const entry of rawEntries) {
+            if (entry.isDirectory) {
+                try {
+                    const folderEntries = await window.LocalChatZip.collectFilesFromDirectoryEntry(entry);
+                    tasks.push({
+                        kind: 'folder',
+                        folderName: entry.name || 'ThuMuc',
+                        entries: folderEntries,
+                        toChat: targetChat
+                    });
+                } catch (err) {
+                    console.error('Lỗi đọc thư mục kéo thả:', err);
+                }
+            } else if (entry.isFile) {
+                try {
+                    const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
+                    tasks.push({
+                        kind: 'file',
+                        file,
+                        toChat: targetChat
+                    });
+                } catch (err) {
+                    console.error('Lỗi đọc tệp kéo thả:', err);
+                }
+            }
+        }
+        if (tasks.length > 0) {
+            enqueueTransferTasks(tasks);
+            return;
+        }
+    }
+
+    if (fallbackFiles.length > 0) {
+        enqueueFilesForChat(fallbackFiles, targetChat);
     }
 });
 
-// Dán ảnh từ Clipboard (Ctrl + V)
-window.addEventListener('paste', async (e) => {
+// Dán nhiều ảnh / tập tin từ Clipboard (Ctrl + V)
+window.addEventListener('paste', (e) => {
     const items = (e.clipboardData || e.originalEvent?.clipboardData)?.items;
     if (!items) return;
-    for (const item of items) {
-        if (item.type.indexOf('image') !== -1) {
+    const pastedFiles = [];
+    for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (item.kind === 'file') {
             const blob = item.getAsFile();
             if (blob) {
-                const ext = item.type.split('/')[1] || 'png';
-                const file = new File([blob], `screenshot_${Date.now()}.${ext}`, { type: item.type });
-                await sendFile(file, currentActiveChat);
+                if (blob.name) {
+                    pastedFiles.push(blob);
+                } else {
+                    const ext = (item.type && item.type.split('/')[1]) || 'png';
+                    pastedFiles.push(new File([blob], `screenshot_${Date.now()}_${i}.${ext}`, { type: item.type || 'image/png' }));
+                }
             }
         }
+    }
+    if (pastedFiles.length > 0) {
+        e.preventDefault();
+        enqueueFilesForChat(pastedFiles, currentActiveChat);
     }
 });
 
